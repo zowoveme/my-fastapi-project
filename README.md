@@ -1,6 +1,8 @@
 # ToDo и Short URL
 
-Два независимых API на FastAPI. Каждый сервис использует свой файл SQLite и создаёт таблицу при запуске.
+В рамках задания я разработал два независимых микросервиса на FastAPI. ToDo хранит задачи и поддерживает их создание, просмотр, изменение и удаление. Short URL создаёт короткие ссылки, перенаправляет по идентификатору и возвращает сведения об исходном URL.
+
+Для каждого сервиса я настроил отдельную базу SQLite и автоматическое создание таблицы при запуске. Приложения запускаются через Uvicorn на порту 80 внутри контейнера. Файлы баз хранятся в именованных томах `todo_data` и `shorturl_data`, подключённых к `/app/data`.
 
 | Сервис | Swagger UI | Файл SQLite в контейнере |
 | --- | --- | --- |
@@ -9,14 +11,14 @@
 
 ## Локальный запуск без Docker
 
-Требуется Python 3.10 или новее. Выполните команды из корня проекта.
+Из корня проекта на macOS или Linux с Python 3.10 или новее:
 
 ```bash
 python3 -m venv .venv
 .venv/bin/python -m pip install -r todo_app/requirements.txt -r shorturl_app/requirements.txt
 ```
 
-Запустите сервисы в двух терминалах.
+Команды для двух отдельных терминалов:
 
 ```bash
 .venv/bin/python -m uvicorn todo_app.main:app --port 8000
@@ -28,7 +30,7 @@ python3 -m venv .venv
 
 При локальном запуске базы создаются в `todo_app/data/` и `shorturl_app/data/`. Переменная `DATA_DIR` задаёт другой каталог для базы соответствующего сервиса.
 
-## Запуск через Docker
+## Сборка и запуск через Docker
 
 ```bash
 docker build -t todo-service:latest todo_app/
@@ -66,58 +68,40 @@ curl -fsS -H 'Content-Type: application/json' \
   -d '{"url":"https://example.org/articles/fastapi"}' http://localhost:8001/shorten
 ```
 
-Подставьте полученный `short_id` в следующие команды. Первая покажет HTTP-статус редиректа и заголовок `Location`.
+В следующих запросах `SHORT_ID` заменяется на значение `short_id` из ответа `POST /shorten`. Ответ на первый запрос содержит статус редиректа и заголовок `Location`.
 
 ```bash
 curl -i "http://localhost:8001/SHORT_ID"
 curl -fsS "http://localhost:8001/stats/SHORT_ID"
 ```
 
-## Проверка контейнеров
+## Что я проверил
 
-Для полной проверки через `curl` на macOS или Linux нужны Docker, Bash и Python 3. Освободите порты 8000 и 8001 перед запуском.
+Я запустил оба контейнера локально и проверил через `curl`, что открывается `/docs`, а эндпоинты отвечают на запросы. В ToDo я создал задачу, получил её в списке и по ID, затем изменил описание и статус. В Short URL я создал ссылку и проверил редирект `307` и ответ `/stats/{short_id}` с исходным URL.
+
+Затем я перезапустил оба контейнера и пересоздал их с теми же томами. В обоих случаях задача и короткая ссылка остались доступны. В конце удаление задачи вернуло `204`, а повторный запрос по её ID вернул `404`.
+
+Для повторной проверки из корня проекта предусмотрен скрипт. Нужны Docker, Bash, Python 3 и свободные порты 8000 и 8001.
 
 ```bash
 bash scripts/check-docker.sh
 ```
 
-Скрипт собирает и запускает образы, проверяет Swagger UI и API, перезапускает контейнеры и пересоздаёт их с теми же томами. После обеих операций он сверяет значения тестовой задачи и короткой ссылки. В конце проверяет удаление задачи. Контейнеры остаются запущенными. Если они уже были созданы этими инструкциями, перед повторной проверкой остановите и удалите их следующими командами.
+Скрипт оставляет контейнеры `my-fastapi-todo` и `my-fastapi-shorturl` запущенными. Если они уже существуют, для повторного прогона их можно удалить командой `docker rm -f my-fastapi-todo my-fastapi-shorturl`. Именованные тома при этом сохранятся.
 
-```bash
-docker stop my-fastapi-todo my-fastapi-shorturl
-docker rm my-fastapi-todo my-fastapi-shorturl
-```
+## Публикация и запуск готовых образов
 
-## Публикация и запуск образов из Docker Hub
+После локальной проверки я загрузил исходники в публичный репозиторий GitHub и опубликовал оба образа с тегом `latest` на Docker Hub. Сборка и локальная проверка выполнены на `linux/arm64`.
 
-Подставьте свой логин Docker Hub вместо `YOUR_DOCKERHUB_USERNAME`.
+- [Исходники на GitHub](https://github.com/zowoveme/my-fastapi-project)
+- [Образ ToDo на Docker Hub](https://hub.docker.com/r/zowoveme/todo-service/tags)
+- [Образ Short URL на Docker Hub](https://hub.docker.com/r/zowoveme/shorturl-service/tags)
 
-```bash
-DOCKERHUB_USER=YOUR_DOCKERHUB_USERNAME
-docker login
-docker tag todo-service:latest "$DOCKERHUB_USER/todo-service:latest"
-docker tag shorturl-service:latest "$DOCKERHUB_USER/shorturl-service:latest"
-docker push "$DOCKERHUB_USER/todo-service:latest"
-docker push "$DOCKERHUB_USER/shorturl-service:latest"
-```
-
-Если репозитории на Docker Hub создаются вручную, задайте им имена `todo-service` и `shorturl-service` и выберите публичный доступ. Для запуска опубликованных образов выполните следующие команды на хосте с подходящей архитектурой и свободными портами.
+Запуск опубликованных образов на совместимом хосте со свободными портами 8000 и 8001:
 
 ```bash
 docker volume create todo_data
 docker volume create shorturl_data
-docker run -d -p 8000:80 -v todo_data:/app/data "$DOCKERHUB_USER/todo-service:latest"
-docker run -d -p 8001:80 -v shorturl_data:/app/data "$DOCKERHUB_USER/shorturl-service:latest"
-```
-
-## Публикация кода на GitHub
-
-После локальной проверки создайте пустой публичный репозиторий `my-fastapi-project` через [GitHub](https://github.com/new), затем из корня проекта выполните команды, подставив свой логин.
-
-```bash
-git init -b main
-git add .
-git commit -m "Implement ToDo and Short URL FastAPI services"
-git remote add origin https://github.com/YOUR_GITHUB_USERNAME/my-fastapi-project.git
-git push -u origin main
+docker run -d -p 8000:80 -v todo_data:/app/data zowoveme/todo-service:latest
+docker run -d -p 8001:80 -v shorturl_data:/app/data zowoveme/shorturl-service:latest
 ```
